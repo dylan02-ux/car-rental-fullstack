@@ -10,28 +10,44 @@ class HomeScreen extends StatefulWidget {
     super.key,
   });
 
+  /// The selected bottom tab. Other screens (e.g. the booking confirmation) can
+  /// switch tabs by setting this: 0 Home, 1 Favorites, 2 Rentals, 3 Profile.
+  static final ValueNotifier<int> selectedTab = ValueNotifier<int>(0);
+
   @override
   State<HomeScreen> createState() =>
       _HomeScreenState();
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  int selectedIndex = 0;
+  int get selectedIndex => HomeScreen.selectedTab.value;
 
   void changePage(
     int index,
   ) {
-    setState(() {
-      selectedIndex = index;
-    });
+    HomeScreen.selectedTab.value = index;
+  }
+
+  void _onTabChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    HomeScreen.selectedTab.addListener(_onTabChanged);
+  }
+
+  @override
+  void dispose() {
+    HomeScreen.selectedTab.removeListener(_onTabChanged);
+    super.dispose();
   }
 
   Widget getCurrentPage() {
     switch (selectedIndex) {
       case 0:
-        return HomePage(
-          onBrowsePressed: () {},
-        );
+        return const HomePage();
 
       case 1:
         return const FavoritesPage();
@@ -43,9 +59,7 @@ class _HomeScreenState extends State<HomeScreen> {
         return const ProfilePage();
 
       default:
-        return HomePage(
-          onBrowsePressed: () {},
-        );
+        return const HomePage();
     }
   }
 

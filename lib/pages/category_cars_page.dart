@@ -1,329 +1,144 @@
 import 'package:flutter/material.dart';
 
 import '../models/car.dart';
-
+import '../services/api_client.dart';
+import '../services/car_service.dart';
+import '../widgets/common.dart';
+import '../widgets/favorite_button.dart';
 import 'car_details_page.dart';
+import 'home_page.dart' show AvailabilityBadge;
 
-class CategoryCarsPage extends StatelessWidget {
+class CategoryCarsPage extends StatefulWidget {
   final String categoryName;
-  final List<Car> cars;
 
-  const CategoryCarsPage({
-    super.key,
-    required this.categoryName,
-    required this.cars,
-  });
+  const CategoryCarsPage({super.key, required this.categoryName});
 
-  void openCarDetails(
-    BuildContext context,
-    Car car,
-  ) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => CarDetailsPage(
-          car: car,
-        ),
-      ),
-    );
+  @override
+  State<CategoryCarsPage> createState() => _CategoryCarsPageState();
+}
+
+class _CategoryCarsPageState extends State<CategoryCarsPage> {
+  late Future<List<Car>> _cars = _load();
+
+  Future<List<Car>> _load() {
+    return CarService.fetchCars(filters: CarFilters(category: widget.categoryName));
   }
 
-  Widget carImage(
-    BuildContext context,
-    Car car,
-  ) {
-    final colorScheme =
-        Theme.of(context).colorScheme;
+  void _reload() => setState(() => _cars = _load());
 
-    return Image.asset(
-      car.image,
-      height: 160,
-      width: double.infinity,
-      fit: BoxFit.cover,
-      errorBuilder: (
-        context,
-        error,
-        stackTrace,
-      ) {
-        return Container(
-          height: 160,
-          width: double.infinity,
-          color:
-              colorScheme
-                  .surfaceContainerHighest,
-          child: Center(
-            child: Icon(
-              Icons.directions_car,
-              size: 65,
-              color:
-                  colorScheme.primary,
+  void _openCarDetails(Car car) {
+    Navigator.push(context, MaterialPageRoute(builder: (_) => CarDetailsPage(car: car)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: pageBackground(context),
+      appBar: AppBar(
+        title: Text(widget.categoryName),
+        centerTitle: true,
+        backgroundColor: Colors.indigo,
+        foregroundColor: Colors.white,
+        elevation: 0,
+      ),
+      body: FutureBuilder<List<Car>>(
+        future: _cars,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done) {
+            return const Center(child: CircularProgressIndicator());
+          }
+
+          if (snapshot.hasError) {
+            final error = snapshot.error;
+            return ErrorState(
+              message: error is ApiException ? error.message : 'Could not load cars.',
+              onRetry: _reload,
+            );
+          }
+
+          final cars = snapshot.data!;
+
+          if (cars.isEmpty) {
+            return EmptyState(
+              icon: Icons.directions_car_outlined,
+              title: 'No cars found',
+              message: 'There are no cars in the ${widget.categoryName} category yet.',
+            );
+          }
+
+          return RefreshIndicator(
+            onRefresh: () async => _reload(),
+            child: ListView.builder(
+              padding: listPadding(context, maxWidth: 640),
+              itemCount: cars.length,
+              itemBuilder: (context, index) => _carCard(cars[index]),
             ),
-          ),
-        );
-      },
-    );
-  }
-
-  Widget availabilityBadge(
-    Car car,
-  ) {
-    return Container(
-      padding:
-          const EdgeInsets.symmetric(
-        horizontal: 10,
-        vertical: 5,
-      ),
-      decoration: BoxDecoration(
-        color:
-            car.availability
-                ? Colors.green.withValues(
-                    alpha: 0.12,
-                  )
-                : Colors.red.withValues(
-                    alpha: 0.12,
-                  ),
-        borderRadius:
-            BorderRadius.circular(
-          12,
-        ),
-      ),
-      child: Text(
-        car.availability
-            ? 'Available'
-            : 'Not Available',
-        style: TextStyle(
-          color:
-              car.availability
-                  ? Colors.green
-                  : Colors.red,
-          fontSize: 11,
-          fontWeight:
-              FontWeight.w600,
-        ),
+          );
+        },
       ),
     );
   }
 
-  Widget carCard(
-    BuildContext context,
-    Car car,
-  ) {
-    final colorScheme =
-        Theme.of(context).colorScheme;
-
-    final bool isDark =
-        Theme.of(context).brightness ==
-            Brightness.dark;
+  Widget _carCard(Car car) {
+    final colorScheme = Theme.of(context).colorScheme;
 
     return Container(
-      margin:
-          const EdgeInsets.only(
-        bottom: 16,
-      ),
-      decoration: BoxDecoration(
-        color:
-            isDark
-                ? colorScheme
-                    .surfaceContainer
-                : Colors.white,
-        borderRadius:
-            BorderRadius.circular(
-          20,
-        ),
-        border:
-            isDark
-                ? Border.all(
-                    color:
-                        colorScheme.outline
-                            .withValues(
-                      alpha: 0.15,
-                    ),
-                  )
-                : null,
-        boxShadow: [
-          BoxShadow(
-            color:
-                Colors.black.withValues(
-              alpha:
-                  isDark
-                      ? 0.20
-                      : 0.06,
-            ),
-            blurRadius: 10,
-            offset:
-                const Offset(
-              0,
-              4,
-            ),
-          ),
-        ],
-      ),
+      margin: const EdgeInsets.only(bottom: 16),
+      decoration: cardDecoration(context),
       child: ClipRRect(
-        borderRadius:
-            BorderRadius.circular(
-          20,
-        ),
+        borderRadius: BorderRadius.circular(20),
         child: Column(
-          crossAxisAlignment:
-              CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Stack(
               children: [
-                carImage(
-                  context,
-                  car,
+                InkWell(
+                  onTap: () => _openCarDetails(car),
+                  child: CarImage(url: car.imageUrl, height: 180, iconSize: 65),
                 ),
-
-                Positioned(
-                  top: 10,
-                  right: 10,
-                  child:
-                      availabilityBadge(
-                    car,
-                  ),
-                ),
+                Positioned(top: 10, left: 10, child: AvailabilityBadge(available: car.isAvailable)),
+                Positioned(top: 10, right: 10, child: FavoriteButton(car: car)),
               ],
             ),
-
             Padding(
-              padding:
-                  const EdgeInsets.all(
-                14,
-              ),
+              padding: const EdgeInsets.all(14),
               child: Column(
-                crossAxisAlignment:
-                    CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '${car.brand} ${car.model}',
+                    car.name,
                     maxLines: 1,
-                    overflow:
-                        TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color:
-                          colorScheme.onSurface,
-                      fontSize: 18,
-                      fontWeight:
-                          FontWeight.bold,
-                    ),
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: colorScheme.onSurface, fontSize: 18, fontWeight: FontWeight.bold),
                   ),
-
-                  const SizedBox(
-                    height: 8,
-                  ),
-
-                  Row(
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 16,
+                    runSpacing: 6,
                     children: [
-                      Icon(
-                        Icons
-                            .calendar_today_outlined,
-                        size: 16,
-                        color:
-                            colorScheme
-                                .onSurfaceVariant,
-                      ),
-
-                      const SizedBox(
-                        width: 5,
-                      ),
-
-                      Text(
-                        '${car.year}',
-                        style: TextStyle(
-                          color:
-                              colorScheme
-                                  .onSurfaceVariant,
-                          fontSize: 13,
-                        ),
-                      ),
-
-                      const SizedBox(
-                        width: 18,
-                      ),
-
-                      Icon(
-                        Icons.palette_outlined,
-                        size: 16,
-                        color:
-                            colorScheme
-                                .onSurfaceVariant,
-                      ),
-
-                      const SizedBox(
-                        width: 5,
-                      ),
-
-                      Expanded(
-                        child: Text(
-                          car.color,
-                          overflow:
-                              TextOverflow
-                                  .ellipsis,
-                          style: TextStyle(
-                            color:
-                                colorScheme
-                                    .onSurfaceVariant,
-                            fontSize: 13,
-                          ),
-                        ),
-                      ),
+                      _spec(Icons.calendar_today_outlined, '${car.year}'),
+                      _spec(Icons.palette_outlined, car.color),
+                      _spec(Icons.event_seat_outlined, '${car.seats} seats'),
+                      _spec(Icons.settings_outlined, car.transmissionLabel),
                     ],
                   ),
-
-                  const SizedBox(
-                    height: 12,
-                  ),
-
+                  const SizedBox(height: 12),
                   Text(
-                    car.price,
-                    style: TextStyle(
-                      color:
-                          isDark
-                              ? colorScheme.primary
-                              : Colors.indigo,
-                      fontSize: 18,
-                      fontWeight:
-                          FontWeight.bold,
-                    ),
+                    car.priceLabel,
+                    style: TextStyle(color: accentColor(context), fontSize: 18, fontWeight: FontWeight.bold),
                   ),
-
-                  const SizedBox(
-                    height: 12,
-                  ),
-
+                  const SizedBox(height: 12),
                   SizedBox(
-                    width:
-                        double.infinity,
-                    child:
-                        ElevatedButton(
-                      onPressed: () {
-                        openCarDetails(
-                          context,
-                          car,
-                        );
-                      },
-                      style:
-                          ElevatedButton.styleFrom(
-                        backgroundColor:
-                            Colors.indigo,
-                        foregroundColor:
-                            Colors.white,
-                        shape:
-                            RoundedRectangleBorder(
-                          borderRadius:
-                              BorderRadius.circular(
-                            14,
-                          ),
-                        ),
-                        padding:
-                            const EdgeInsets.symmetric(
-                          vertical: 13,
-                        ),
+                    width: double.infinity,
+                    child: ElevatedButton(
+                      onPressed: () => _openCarDetails(car),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.indigo,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        padding: const EdgeInsets.symmetric(vertical: 13),
                       ),
-                      child:
-                          const Text(
-                        'View Details',
-                      ),
+                      child: const Text('View Details'),
                     ),
                   ),
                 ],
@@ -335,130 +150,15 @@ class CategoryCarsPage extends StatelessWidget {
     );
   }
 
-  @override
-  Widget build(
-    BuildContext context,
-  ) {
-    final colorScheme =
-        Theme.of(context).colorScheme;
-
-    final bool isDark =
-        Theme.of(context).brightness ==
-            Brightness.dark;
-
-    return Scaffold(
-      backgroundColor:
-          isDark
-              ? colorScheme.surface
-              : const Color(
-                  0xFFF7F7F9,
-                ),
-
-      appBar: AppBar(
-        title: Text(
-          categoryName,
-        ),
-        centerTitle: true,
-        backgroundColor:
-            Colors.indigo,
-        foregroundColor:
-            Colors.white,
-        elevation: 0,
-      ),
-
-      body:
-          cars.isEmpty
-              ? Center(
-                  child: Padding(
-                    padding:
-                        const EdgeInsets.all(
-                      30,
-                    ),
-                    child: Column(
-                      mainAxisAlignment:
-                          MainAxisAlignment.center,
-                      children: [
-                        Container(
-                          height: 90,
-                          width: 90,
-                          decoration:
-                              BoxDecoration(
-                            color:
-                                Colors.indigo
-                                    .withValues(
-                              alpha:
-                                  isDark
-                                      ? 0.16
-                                      : 0.08,
-                            ),
-                            shape:
-                                BoxShape.circle,
-                          ),
-                          child: Icon(
-                            Icons
-                                .directions_car_outlined,
-                            size: 48,
-                            color:
-                                isDark
-                                    ? colorScheme
-                                        .primary
-                                    : Colors.indigo,
-                          ),
-                        ),
-
-                        const SizedBox(
-                          height: 20,
-                        ),
-
-                        Text(
-                          'No cars found',
-                          style: TextStyle(
-                            color:
-                                colorScheme
-                                    .onSurface,
-                            fontSize: 21,
-                            fontWeight:
-                                FontWeight.bold,
-                          ),
-                        ),
-
-                        const SizedBox(
-                          height: 8,
-                        ),
-
-                        Text(
-                          'There are no cars available in the $categoryName category.',
-                          textAlign:
-                              TextAlign.center,
-                          style: TextStyle(
-                            color:
-                                colorScheme
-                                    .onSurfaceVariant,
-                            fontSize: 14,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                )
-              : ListView.builder(
-                  padding:
-                      const EdgeInsets.all(
-                    16,
-                  ),
-                  itemCount:
-                      cars.length,
-                  itemBuilder:
-                      (
-                    context,
-                    index,
-                  ) {
-                    return carCard(
-                      context,
-                      cars[index],
-                    );
-                  },
-                ),
+  Widget _spec(IconData icon, String text) {
+    final color = Theme.of(context).colorScheme.onSurfaceVariant;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 16, color: color),
+        const SizedBox(width: 5),
+        Text(text, style: TextStyle(color: color, fontSize: 13)),
+      ],
     );
   }
 }

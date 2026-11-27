@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 
-import '../services/profile_database.dart';
+import '../models/app_user.dart';
+import '../services/api_client.dart';
+import '../services/auth_service.dart';
 import '../services/theme_database.dart';
 
 import 'favorites_page.dart';
 import 'saved_cars_page.dart';
+import '../widgets/require_auth.dart';
 
 class ProfilePage extends StatefulWidget {
   const ProfilePage({
@@ -17,11 +20,13 @@ class ProfilePage extends StatefulWidget {
 }
 
 class _ProfilePageState extends State<ProfilePage> {
-  String name = 'Guest User';
-  String email = '';
-  String phone = '';
+  AppUser? get user => AuthService.currentUser.value;
 
-  bool isLoading = true;
+  bool get isSignedIn => user != null;
+
+  String get name => user?.name ?? 'Guest User';
+  String get email => user?.email ?? '';
+  String get phone => user?.phone ?? '';
 
   bool rentalNotifications = true;
   bool offerNotifications = true;
@@ -30,39 +35,60 @@ class _ProfilePageState extends State<ProfilePage> {
   void initState() {
     super.initState();
 
-    loadProfile();
+    AuthService.currentUser.addListener(_onUserChanged);
   }
 
-  Future<void> loadProfile() async {
-    final savedName =
-        await ProfileDatabase.getName();
+  @override
+  void dispose() {
+    AuthService.currentUser.removeListener(_onUserChanged);
 
-    final savedEmail =
-        await ProfileDatabase.getEmail();
+    super.dispose();
+  }
 
-    final savedPhone =
-        await ProfileDatabase.getPhone();
+  void _onUserChanged() {
+    if (mounted) setState(() {});
+  }
 
-    if (!mounted) {
-      return;
-    }
+  Future<void> signIn() async {
+    await requireAuth(context);
+  }
 
-    setState(() {
-      name = savedName;
-      email = savedEmail;
-      phone = savedPhone;
+  Future<void> logout() async {
+    final bool? confirmed =
+        await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Log out?'),
+        content: const Text('You can sign in again any time to see your rentals and favorites.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            child: const Text('Log out'),
+          ),
+        ],
+      ),
+    );
 
-      isLoading = false;
-    });
+    if (confirmed != true) return;
+
+    await AuthService.logout();
+
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('You have been logged out.')),
+    );
   }
 
   Future<void> openPersonalInformation() async {
     final nameController =
         TextEditingController(
-      text:
-          name == 'Guest User'
-              ? ''
-              : name,
+      text: name,
     );
 
     final emailController =
@@ -269,15 +295,24 @@ class _ProfilePageState extends State<ProfilePage> {
                   return;
                 }
 
-                await ProfileDatabase
-                    .saveProfile(
-                  name:
-                      enteredName,
-                  email:
-                      emailController.text,
-                  phone:
-                      phoneController.text,
-                );
+                try {
+                  await AuthService.updateProfile(
+                    name: enteredName,
+                    email: emailController.text,
+                    phone: phoneController.text,
+                  );
+                } on ApiException catch (error) {
+                  if (!dialogContext.mounted) return;
+
+                  ScaffoldMessenger.of(dialogContext).showSnackBar(
+                    SnackBar(
+                      content: Text(error.message),
+                      backgroundColor: Colors.red.shade700,
+                    ),
+                  );
+
+                  return;
+                }
 
                 if (!dialogContext.mounted) {
                   return;
@@ -310,8 +345,6 @@ class _ProfilePageState extends State<ProfilePage> {
     );
 
     if (saved == true) {
-      await loadProfile();
-
       if (!mounted) {
         return;
       }
@@ -694,51 +727,6 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
-  void openAbout() {
-    showAboutDialog(
-      context: context,
-      applicationName:
-          'Car Rental App',
-      applicationVersion:
-          '1.0.0',
-      applicationIcon:
-          Container(
-        height: 55,
-        width: 55,
-        decoration:
-            BoxDecoration(
-          color:
-              Colors.indigo.withValues(
-            alpha: 0.1,
-          ),
-          borderRadius:
-              BorderRadius.circular(
-            15,
-          ),
-        ),
-        child:
-            const Icon(
-          Icons.directions_car,
-          color:
-              Colors.indigo,
-          size: 32,
-        ),
-      ),
-      children:
-          const [
-        Text(
-          'A modern car rental application built with Flutter.',
-        ),
-        SizedBox(
-          height: 8,
-        ),
-        Text(
-          'Features include car browsing, favorites, rental booking, date checking, rental history and user profiles.',
-        ),
-      ],
-    );
-  }
-
   Widget settingTile({
     required IconData icon,
     required String title,
@@ -946,16 +934,47 @@ class _ProfilePageState extends State<ProfilePage> {
             height: 4,
           ),
 
-          const Text(
-            'Car Rental Customer',
+          Text(
+            isSignedIn
+                ? 'Car Rental Customer'
+                : 'Browsing as a guest',
             style:
-                TextStyle(
+                const TextStyle(
               color:
                   Colors.white70,
               fontSize:
                   14,
             ),
           ),
+
+          if (!isSignedIn) ...[
+            const SizedBox(
+              height: 16,
+            ),
+
+            ElevatedButton.icon(
+              onPressed: signIn,
+              icon: const Icon(
+                Icons.login,
+              ),
+              label: const Text(
+                'Sign in or create account',
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.white,
+                foregroundColor: Colors.indigo,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 12,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(
+                    14,
+                  ),
+                ),
+              ),
+            ),
+          ],
 
           if (email.isNotEmpty) ...[
             const SizedBox(
@@ -1032,12 +1051,7 @@ class _ProfilePageState extends State<ProfilePage> {
       ),
 
       body:
-          isLoading
-              ? const Center(
-                  child:
-                      CircularProgressIndicator(),
-                )
-              : SingleChildScrollView(
+          SingleChildScrollView(
                   padding:
                       const EdgeInsets.all(
                     16,
@@ -1059,6 +1073,7 @@ class _ProfilePageState extends State<ProfilePage> {
                         height: 12,
                       ),
 
+                      if (isSignedIn)
                       settingTile(
                         icon:
                             Icons.person_outline,
@@ -1140,18 +1155,24 @@ class _ProfilePageState extends State<ProfilePage> {
                             openAppearance,
                       ),
 
-                      settingTile(
-                        icon:
-                            Icons.info_outline,
-                        title:
-                            'About',
-                        subtitle:
-                            'Car Rental App',
-                        accentColor:
-                            Colors.teal,
-                        onTap:
-                            openAbout,
-                      ),
+                      if (isSignedIn) ...[
+                        const SizedBox(
+                          height: 12,
+                        ),
+
+                        settingTile(
+                          icon:
+                              Icons.logout,
+                          title:
+                              'Log out',
+                          subtitle:
+                              email,
+                          accentColor:
+                              Colors.red,
+                          onTap:
+                              logout,
+                        ),
+                      ],
                     ],
                   ),
                 ),

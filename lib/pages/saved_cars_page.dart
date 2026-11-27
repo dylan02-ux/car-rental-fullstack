@@ -1,748 +1,302 @@
 import 'package:flutter/material.dart';
 
+import '../models/app_user.dart';
 import '../models/booking.dart';
-import '../services/local_database.dart';
-
+import '../services/api_client.dart';
+import '../services/auth_service.dart';
+import '../services/booking_service.dart';
+import '../utils/format.dart';
+import '../widgets/common.dart';
+import '../widgets/require_auth.dart';
 import 'car_details_page.dart';
+import 'payment_page.dart';
 
+/// "My Rentals": the signed-in user's bookings from MySQL.
 class SavedCarsPage extends StatelessWidget {
-  const SavedCarsPage({
-    super.key,
-  });
+  const SavedCarsPage({super.key});
 
-  String formatDate(
-    DateTime date,
-  ) {
-    const months = [
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec',
-    ];
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: pageBackground(context),
+      appBar: AppBar(
+        title: const Text('My Rentals'),
+        centerTitle: true,
+        backgroundColor: Colors.indigo,
+        foregroundColor: Colors.white,
+        elevation: 0,
+      ),
+      body: ValueListenableBuilder<AppUser?>(
+        valueListenable: AuthService.currentUser,
+        builder: (context, user, _) {
+          if (user == null) {
+            return const SignInPrompt(
+              icon: Icons.car_rental_outlined,
+              title: 'Your rentals live here',
+              message: 'Sign in to see your bookings, or rent a car to get started.',
+            );
+          }
+          return const _RentalsList();
+        },
+      ),
+    );
+  }
+}
 
-    return '${date.day} '
-        '${months[date.month - 1]} '
-        '${date.year}';
+class _RentalsList extends StatefulWidget {
+  const _RentalsList();
+
+  @override
+  State<_RentalsList> createState() => _RentalsListState();
+}
+
+class _RentalsListState extends State<_RentalsList> {
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
   }
 
-  // ------------------------------------------------------------
-  // GET CURRENT RENTAL STATUS
-  // ------------------------------------------------------------
-
-  String getBookingStatus(
-    Booking booking,
-  ) {
-    final now = DateTime.now();
-
-    final today = DateTime(
-      now.year,
-      now.month,
-      now.day,
-    );
-
-    final start = DateTime(
-      booking.startDate.year,
-      booking.startDate.month,
-      booking.startDate.day,
-    );
-
-    final end = DateTime(
-      booking.endDate.year,
-      booking.endDate.month,
-      booking.endDate.day,
-    );
-
-    if (today.isBefore(start)) {
-      return 'Upcoming';
+  Future<void> _refresh() async {
+    try {
+      await BookingService.refresh();
+      if (mounted) setState(() => _error = null);
+    } on ApiException catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } finally {
+      if (mounted) setState(() => _loading = false);
     }
-
-    if (today.isAfter(end)) {
-      return 'Completed';
-    }
-
-    return 'Active';
   }
 
-  // ------------------------------------------------------------
-  // STATUS COLOR
-  // ------------------------------------------------------------
+  Future<void> _cancel(Booking booking) async {
+    final car = booking.car;
+    final refundNote = booking.isPaid
+        ? '\n\nYou will get a full refund of ${formatMoney(booking.totalPrice, cents: true)}.'
+        : '';
 
-  Color getStatusColor(
-    String status,
-  ) {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Cancel Rental?'),
+        content: Text(
+          'Are you sure you want to cancel your ${car?.name ?? 'car'} rental '
+          'from ${formatDate(booking.startDate)} to ${formatDate(booking.endDate)}?$refundNote',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Keep Rental')),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
+            child: const Text('Cancel Rental'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    try {
+      final cancelled = await BookingService.cancel(booking.id);
+      if (!mounted) return;
+      showMessage(
+        context,
+        cancelled.isRefunded
+            ? 'Rental cancelled. Your refund is on its way.'
+            : 'Rental cancelled.',
+      );
+    } on ApiException catch (error) {
+      if (mounted) showMessage(context, error.message, error: true);
+    }
+  }
+
+  Future<void> _resumePayment(Booking booking) async {
+    if (booking.car == null) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => PaymentPage(booking: booking, car: booking.car!)),
+    );
+    if (mounted) _refresh();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<List<Booking>>(
+      valueListenable: BookingService.bookings,
+      builder: (context, bookings, _) {
+        if (_loading && bookings.isEmpty) {
+          return const Center(child: CircularProgressIndicator());
+        }
+
+        if (_error != null && bookings.isEmpty) {
+          return ErrorState(message: _error!, onRetry: _refresh);
+        }
+
+        if (bookings.isEmpty) {
+          return const EmptyState(
+            icon: Icons.car_rental_outlined,
+            title: 'No rentals yet',
+            message: 'Your confirmed rentals will appear here.',
+          );
+        }
+
+        // Unpaid first, then newest trips first; cancelled ones at the bottom.
+        int rank(Booking b) => switch (b.status) {
+              BookingStatus.pendingPayment => 0,
+              BookingStatus.confirmed => 1,
+              _ => 2,
+            };
+        final sorted = List<Booking>.from(bookings)
+          ..sort((a, b) {
+            final byRank = rank(a).compareTo(rank(b));
+            return byRank != 0 ? byRank : b.startDate.compareTo(a.startDate);
+          });
+
+        return RefreshIndicator(
+          onRefresh: _refresh,
+          child: ListView.builder(
+            padding: listPadding(context),
+            itemCount: sorted.length,
+            itemBuilder: (context, index) => _bookingCard(sorted[index]),
+          ),
+        );
+      },
+    );
+  }
+
+  Color _statusColor(String status) {
     switch (status) {
       case 'Upcoming':
         return Colors.blue;
-
-      case 'Completed':
-        return Colors.grey;
-
       case 'Active':
-      default:
         return Colors.green;
+      case 'Awaiting payment':
+        return Colors.orange;
+      case 'Cancelled':
+        return Colors.red;
+      default:
+        return Colors.grey;
     }
   }
 
-  // ------------------------------------------------------------
-  // OPEN CAR DETAILS
-  // ------------------------------------------------------------
+  Widget _bookingCard(Booking booking) {
+    final car = booking.car;
+    final status = booking.displayStatus();
+    final statusColor = _statusColor(status);
+    final colorScheme = Theme.of(context).colorScheme;
+    final accent = accentColor(context);
+    final dark = isDarkMode(context);
+    final inactive = booking.status == BookingStatus.cancelled;
 
-  void openCarDetails(
-    BuildContext context,
-    Booking booking,
-  ) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (
-          context,
-        ) =>
-            CarDetailsPage(
-          car: booking.car,
-        ),
-      ),
-    );
-  }
-
-  // ------------------------------------------------------------
-  // CANCEL BOOKING
-  // ------------------------------------------------------------
-
-  Future<void> cancelBooking(
-    BuildContext context,
-    Booking booking,
-  ) async {
-    final bool? shouldCancel =
-        await showDialog<bool>(
-      context: context,
-      builder: (
-        dialogContext,
-      ) {
-        return AlertDialog(
-          title:
-              const Text(
-            'Cancel Rental?',
-          ),
-          content: Text(
-            'Are you sure you want to cancel your '
-            '${booking.car.brand} ${booking.car.model} rental '
-            'from ${formatDate(booking.startDate)} '
-            'to ${formatDate(booking.endDate)}?',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () {
-                Navigator.pop(
-                  dialogContext,
-                  false,
-                );
-              },
-              child:
-                  const Text(
-                'Keep Rental',
-              ),
-            ),
-
-            ElevatedButton(
-              onPressed: () {
-                Navigator.pop(
-                  dialogContext,
-                  true,
-                );
-              },
-              style:
-                  ElevatedButton.styleFrom(
-                backgroundColor:
-                    Colors.red,
-                foregroundColor:
-                    Colors.white,
-              ),
-              child:
-                  const Text(
-                'Cancel Rental',
-              ),
-            ),
-          ],
-        );
-      },
-    );
-
-    if (shouldCancel != true) {
-      return;
-    }
-
-    await LocalDatabase.deleteBooking(
-      booking,
-    );
-
-    if (!context.mounted) {
-      return;
-    }
-
-    ScaffoldMessenger.of(context)
-        .showSnackBar(
-      SnackBar(
-        content: Text(
-          '${booking.car.brand} '
-          '${booking.car.model} '
-          'rental cancelled.',
-        ),
-      ),
-    );
-  }
-
-  // ------------------------------------------------------------
-  // CAR IMAGE
-  // ------------------------------------------------------------
-
-  Widget carImage(
-    BuildContext context,
-    Booking booking,
-  ) {
-    final colorScheme =
-        Theme.of(context).colorScheme;
-
-    return Image.asset(
-      booking.car.image,
-      height: 135,
-      width: 145,
-      fit: BoxFit.cover,
-      errorBuilder: (
-        context,
-        error,
-        stackTrace,
-      ) {
-        return Container(
-          height: 135,
-          width: 145,
-          color:
-              colorScheme
-                  .surfaceContainerHighest,
-          child: Center(
-            child: Icon(
-              Icons.directions_car,
-              size: 55,
-              color:
-                  colorScheme.primary,
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  // ------------------------------------------------------------
-  // STATUS BADGE
-  // ------------------------------------------------------------
-
-  Widget statusBadge(
-    Booking booking,
-  ) {
-    final status =
-        getBookingStatus(
-      booking,
-    );
-
-    final statusColor =
-        getStatusColor(
-      status,
-    );
-
-    return Container(
-      padding:
-          const EdgeInsets.symmetric(
-        horizontal: 10,
-        vertical: 5,
-      ),
-      decoration:
-          BoxDecoration(
-        color:
-            statusColor.withValues(
-          alpha: 0.12,
-        ),
-        borderRadius:
-            BorderRadius.circular(
-          12,
-        ),
-      ),
-      child: Text(
-        status,
-        style: TextStyle(
-          color:
-              statusColor,
-          fontSize: 11,
-          fontWeight:
-              FontWeight.w600,
-        ),
-      ),
-    );
-  }
-
-  // ------------------------------------------------------------
-  // BOOKING CARD
-  // ------------------------------------------------------------
-
-  Widget bookingCard(
-    BuildContext context,
-    Booking booking,
-  ) {
-    final car =
-        booking.car;
-
-    final status =
-        getBookingStatus(
-      booking,
-    );
-
-    final isCompleted =
-        status == 'Completed';
-
-    final colorScheme =
-        Theme.of(context).colorScheme;
-
-    final bool isDark =
-        Theme.of(context).brightness ==
-            Brightness.dark;
-
-    return Container(
-      margin:
-          const EdgeInsets.only(
-        bottom: 16,
-      ),
-      decoration:
-          BoxDecoration(
-        color:
-            isDark
-                ? colorScheme.surfaceContainer
-                : Colors.white,
-        borderRadius:
-            BorderRadius.circular(
-          20,
-        ),
-        border:
-            isDark
-                ? Border.all(
-                    color:
-                        colorScheme.outline
-                            .withValues(
-                      alpha: 0.15,
-                    ),
-                  )
-                : null,
-        boxShadow: [
-          BoxShadow(
-            color:
-                Colors.black.withValues(
-              alpha:
-                  isDark
-                      ? 0.20
-                      : 0.06,
-            ),
-            blurRadius: 10,
-            offset:
-                const Offset(
-              0,
-              4,
-            ),
-          ),
-        ],
-      ),
-      child: Column(
-        children: [
-          Row(
-            crossAxisAlignment:
-                CrossAxisAlignment.start,
-            children: [
-              ClipRRect(
-                borderRadius:
-                    const BorderRadius.only(
-                  topLeft:
-                      Radius.circular(
-                    20,
-                  ),
-                ),
-                child:
-                    carImage(
-                  context,
-                  booking,
-                ),
-              ),
-
-              Expanded(
-                child:
-                    Padding(
-                  padding:
-                      const EdgeInsets.all(
-                    14,
-                  ),
-                  child: Column(
-                    crossAxisAlignment:
-                        CrossAxisAlignment
-                            .start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              '${car.brand} ${car.model}',
-                              maxLines: 2,
-                              overflow:
-                                  TextOverflow
-                                      .ellipsis,
-                              style:
-                                  TextStyle(
-                                color:
-                                    colorScheme
-                                        .onSurface,
-                                fontSize:
-                                    17,
-                                fontWeight:
-                                    FontWeight
-                                        .bold,
-                              ),
-                            ),
-                          ),
-
-                          statusBadge(
-                            booking,
-                          ),
-                        ],
-                      ),
-
-                      const SizedBox(
-                        height: 6,
-                      ),
-
-                      Text(
-                        car.category,
-                        style:
-                            TextStyle(
-                          color:
-                              colorScheme
-                                  .onSurfaceVariant,
-                          fontSize:
-                              13,
-                        ),
-                      ),
-
-                      const SizedBox(
-                        height: 8,
-                      ),
-
-                      Text(
-                        '${formatDate(booking.startDate)} → '
-                        '${formatDate(booking.endDate)}',
-                        style:
-                            TextStyle(
-                          color:
-                              colorScheme
-                                  .onSurface,
-                          fontSize:
-                              13,
-                          fontWeight:
-                              FontWeight.w500,
-                        ),
-                      ),
-
-                      const SizedBox(
-                        height: 8,
-                      ),
-
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.schedule,
-                            size: 15,
-                            color:
-                                colorScheme
-                                    .onSurfaceVariant,
-                          ),
-
-                          const SizedBox(
-                            width: 5,
-                          ),
-
-                          Text(
-                            '${booking.numberOfDays} '
-                            'day${booking.numberOfDays == 1 ? '' : 's'}',
-                            style:
-                                TextStyle(
-                              color:
-                                  colorScheme
-                                      .onSurfaceVariant,
-                              fontSize:
-                                  13,
-                            ),
-                          ),
-                        ],
-                      ),
-
-                      const SizedBox(
-                        height: 10,
-                      ),
-
-                      Text(
-                        '\$${booking.totalPrice.toStringAsFixed(0)} total',
-                        style:
-                            TextStyle(
-                          color:
-                              isDark
-                                  ? colorScheme
-                                      .primary
-                                  : Colors.indigo,
-                          fontSize:
-                              17,
-                          fontWeight:
-                              FontWeight.bold,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-
-          Padding(
-            padding:
-                const EdgeInsets.fromLTRB(
-              12,
-              0,
-              12,
-              12,
-            ),
-            child: Row(
+    return Opacity(
+      opacity: inactive ? 0.75 : 1,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 16),
+        decoration: cardDecoration(context),
+        child: Column(
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child:
-                      OutlinedButton(
-                    onPressed: () {
-                      openCarDetails(
-                        context,
-                        booking,
-                      );
-                    },
-                    style:
-                        OutlinedButton.styleFrom(
-                      foregroundColor:
-                          isDark
-                              ? colorScheme.primary
-                              : Colors.indigo,
-                      side:
-                          BorderSide(
-                        color:
-                            isDark
-                                ? colorScheme.primary
-                                : Colors.indigo,
-                      ),
-                      shape:
-                          RoundedRectangleBorder(
-                        borderRadius:
-                            BorderRadius.circular(
-                          14,
-                        ),
-                      ),
-                      padding:
-                          const EdgeInsets.symmetric(
-                        vertical:
-                            13,
-                      ),
-                    ),
-                    child:
-                        const Text(
-                      'View Details',
-                    ),
-                  ),
+                ClipRRect(
+                  borderRadius: const BorderRadius.only(topLeft: Radius.circular(20)),
+                  child: CarImage(url: car?.imageUrl, height: 135, width: 145, iconSize: 55),
                 ),
-
-                const SizedBox(
-                  width: 10,
-                ),
-
                 Expanded(
-                  child:
-                      isCompleted
-                          ? Container(
-                              height: 47,
-                              decoration:
-                                  BoxDecoration(
-                                color:
-                                    isDark
-                                        ? colorScheme
-                                            .surfaceContainerHighest
-                                        : Colors
-                                            .grey
-                                            .shade100,
-                                borderRadius:
-                                    BorderRadius.circular(
-                                  14,
-                                ),
-                              ),
-                              alignment:
-                                  Alignment.center,
-                              child:
-                                  Text(
-                                'Completed',
-                                style:
-                                    TextStyle(
-                                  color:
-                                      colorScheme
-                                          .onSurfaceVariant,
-                                  fontWeight:
-                                      FontWeight.w500,
-                                ),
-                              ),
-                            )
-                          : ElevatedButton.icon(
-                              onPressed:
-                                  () {
-                                cancelBooking(
-                                  context,
-                                  booking,
-                                );
-                              },
-                              icon:
-                                  const Icon(
-                                Icons.close,
-                                size:
-                                    18,
-                              ),
-                              label:
-                                  const Text(
-                                'Cancel',
-                              ),
-                              style:
-                                  ElevatedButton.styleFrom(
-                                backgroundColor:
-                                    isDark
-                                        ? Colors.red
-                                            .withValues(
-                                              alpha:
-                                                  0.16,
-                                            )
-                                        : Colors
-                                            .red
-                                            .shade50,
-                                foregroundColor:
-                                    Colors.red,
-                                elevation:
-                                    0,
-                                shape:
-                                    RoundedRectangleBorder(
-                                  borderRadius:
-                                      BorderRadius.circular(
-                                    14,
-                                  ),
-                                ),
-                                padding:
-                                    const EdgeInsets.symmetric(
-                                  vertical:
-                                      13,
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                car?.name ?? 'Car',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: colorScheme.onSurface,
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.bold,
                                 ),
                               ),
                             ),
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: statusColor.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Text(
+                                status,
+                                style: TextStyle(color: statusColor, fontSize: 11, fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          '${car?.category ?? ''} · Ref ${booking.reference}',
+                          style: TextStyle(color: colorScheme.onSurfaceVariant, fontSize: 13),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          '${formatDate(booking.startDate)} → ${formatDate(booking.endDate)}',
+                          style: TextStyle(color: colorScheme.onSurface, fontSize: 13, fontWeight: FontWeight.w500),
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Icon(Icons.schedule, size: 15, color: colorScheme.onSurfaceVariant),
+                            const SizedBox(width: 5),
+                            Text(
+                              pluralDays(booking.days),
+                              style: TextStyle(color: colorScheme.onSurfaceVariant, fontSize: 13),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          booking.isRefunded
+                              ? '${formatMoney(booking.totalPrice)} refunded'
+                              : '${formatMoney(booking.totalPrice)} total',
+                          style: TextStyle(color: accent, fontSize: 17, fontWeight: FontWeight.bold),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ],
             ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // ------------------------------------------------------------
-  // EMPTY STATE
-  // ------------------------------------------------------------
-
-  Widget emptyState(
-    BuildContext context,
-  ) {
-    final colorScheme =
-        Theme.of(context).colorScheme;
-
-    final bool isDark =
-        Theme.of(context).brightness ==
-            Brightness.dark;
-
-    return Center(
-      child:
-          Padding(
-        padding:
-            const EdgeInsets.all(
-          30,
-        ),
-        child: Column(
-          mainAxisAlignment:
-              MainAxisAlignment.center,
-          children: [
-            Container(
-              height: 90,
-              width: 90,
-              decoration:
-                  BoxDecoration(
-                color:
-                    Colors.indigo
-                        .withValues(
-                  alpha:
-                      isDark
-                          ? 0.16
-                          : 0.08,
-                ),
-                shape:
-                    BoxShape.circle,
-              ),
-              child:
-                  Icon(
-                Icons
-                    .car_rental_outlined,
-                size: 48,
-                color:
-                    isDark
-                        ? colorScheme.primary
-                        : Colors.indigo,
-              ),
-            ),
-
-            const SizedBox(
-              height: 20,
-            ),
-
-            Text(
-              'No rentals yet',
-              style:
-                  TextStyle(
-                color:
-                    colorScheme.onSurface,
-                fontSize:
-                    21,
-                fontWeight:
-                    FontWeight.bold,
-              ),
-            ),
-
-            const SizedBox(
-              height: 8,
-            ),
-
-            Text(
-              'Your confirmed rentals will appear here.',
-              textAlign:
-                  TextAlign.center,
-              style:
-                  TextStyle(
-                color:
-                    colorScheme
-                        .onSurfaceVariant,
-                fontSize:
-                    14,
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: car == null
+                          ? null
+                          : () => Navigator.push(
+                                context,
+                                MaterialPageRoute(builder: (_) => CarDetailsPage(car: car)),
+                              ),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: accent,
+                        side: BorderSide(color: accent),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                      ),
+                      child: const Text('View Car'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(child: _actionButton(booking, status, dark)),
+                ],
               ),
             ),
           ],
@@ -751,96 +305,49 @@ class SavedCarsPage extends StatelessWidget {
     );
   }
 
-  // ------------------------------------------------------------
-  // BUILD
-  // ------------------------------------------------------------
+  Widget _actionButton(Booking booking, String status, bool dark) {
+    final colorScheme = Theme.of(context).colorScheme;
 
-  @override
-  Widget build(
-    BuildContext context,
-  ) {
-    final colorScheme =
-        Theme.of(context).colorScheme;
-
-    final bool isDark =
-        Theme.of(context).brightness ==
-            Brightness.dark;
-
-    return Scaffold(
-      backgroundColor:
-          isDark
-              ? colorScheme.surface
-              : const Color(
-                  0xFFF7F7F9,
-                ),
-
-      appBar: AppBar(
-        title:
-            const Text(
-          'My Rentals',
+    if (booking.status == BookingStatus.pendingPayment) {
+      return ElevatedButton.icon(
+        onPressed: () => _resumePayment(booking),
+        icon: const Icon(Icons.payment, size: 18),
+        label: const Text('Pay now'),
+        style: ElevatedButton.styleFrom(
+          backgroundColor: Colors.indigo,
+          foregroundColor: Colors.white,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          padding: const EdgeInsets.symmetric(vertical: 13),
         ),
-        centerTitle:
-            true,
-        backgroundColor:
-            Colors.indigo,
-        foregroundColor:
-            Colors.white,
-        elevation:
-            0,
+      );
+    }
+
+    if (booking.canCancel) {
+      return ElevatedButton.icon(
+        onPressed: () => _cancel(booking),
+        icon: const Icon(Icons.close, size: 18),
+        label: const Text('Cancel'),
+        style: ElevatedButton.styleFrom(
+          backgroundColor: dark ? Colors.red.withValues(alpha: 0.16) : Colors.red.shade50,
+          foregroundColor: Colors.red,
+          elevation: 0,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          padding: const EdgeInsets.symmetric(vertical: 13),
+        ),
+      );
+    }
+
+    // Active (already started), completed or cancelled: nothing to do.
+    return Container(
+      height: 47,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: dark ? colorScheme.surfaceContainerHighest : Colors.grey.shade100,
+        borderRadius: BorderRadius.circular(14),
       ),
-
-      body:
-          ValueListenableBuilder<
-              List<Booking>>(
-        valueListenable:
-            LocalDatabase
-                .bookingsNotifier,
-        builder: (
-          context,
-          bookings,
-          child,
-        ) {
-          if (bookings.isEmpty) {
-            return emptyState(
-              context,
-            );
-          }
-
-          final sortedBookings =
-              List<Booking>.from(
-            bookings,
-          );
-
-          sortedBookings.sort(
-            (
-              first,
-              second,
-            ) {
-              return second.startDate
-                  .compareTo(
-                first.startDate,
-              );
-            },
-          );
-
-          return ListView.builder(
-            padding:
-                const EdgeInsets.all(
-              16,
-            ),
-            itemCount:
-                sortedBookings.length,
-            itemBuilder: (
-              context,
-              index,
-            ) {
-              return bookingCard(
-                context,
-                sortedBookings[index],
-              );
-            },
-          );
-        },
+      child: Text(
+        booking.isRefunded ? 'Refunded' : status,
+        style: TextStyle(color: colorScheme.onSurfaceVariant, fontWeight: FontWeight.w500),
       ),
     );
   }
