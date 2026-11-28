@@ -28,9 +28,11 @@ class DatabaseSeeder extends Seeder
         );
 
         if ($demo->bookings()->doesntExist()) {
-            $this->demoBooking($demo, 'Toyota', 'RAV4', now()->subDays(20), 4, BookingStatus::Confirmed);
-            $this->demoBooking($demo, 'BMW', 'M4 Competition', now()->addDays(10), 3, BookingStatus::Confirmed);
-            $this->demoBooking($demo, 'Honda', 'Civic', now()->subDays(40), 2, BookingStatus::Cancelled);
+            // One of each status the Rentals tab shows (dates are relative to today):
+            $this->demoBooking($demo, 'Toyota', 'RAV4', now()->subDays(20), 4, BookingStatus::Confirmed);       // Completed
+            $this->demoBooking($demo, 'Subaru', 'Outback', now()->subDay(), 4, BookingStatus::Confirmed);       // Active
+            $this->demoBooking($demo, 'BMW', 'M4 Competition', now()->addDays(10), 3, BookingStatus::Confirmed); // Upcoming
+            $this->demoBooking($demo, 'Honda', 'Civic', now()->subDays(40), 2, BookingStatus::Cancelled);       // Cancelled
         }
 
         $demo->favoriteCars()->syncWithoutDetaching(
