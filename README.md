@@ -10,14 +10,12 @@ and employees manage cars and bookings in an admin panel.
 
 ---
 
-## 🔑 Logins (for the showcase)
+## 🔑 Trying it out
 
-| Who | Where | Email | Password |
-|---|---|---|---|
-| Customer (demo) | the app: tap **Continue with demo account**, or type it in | `demo@driveeasy.test` | `Demo12345` |
-| Employee (admin) | admin panel: http://localhost:8000/admin | `admin@driveeasy.test` | `Admin12345` |
+No typing needed:
 
-These are demo accounts created by the backend's database seeder. Visitors can also create their own customer account in the app.
+- **App:** tap **Continue with demo account** on the sign-in screen (or create your own account).
+- **Admin panel** (employees): open http://localhost:8000/admin. The demo employee account is already filled in, so just press **Sign in**.
 
 ---
 
