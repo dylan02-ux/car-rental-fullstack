@@ -123,4 +123,13 @@ return [
         'store' => env('APP_MAINTENANCE_STORE', 'database'),
     ],
 
+
+    // Showcase mode: the admin login page comes pre-filled with the demo employee account.
+    'demo_logins' => (bool) env('DEMO_LOGINS', true),
+
+    'demo_admin' => [
+        'email' => env('ADMIN_EMAIL', 'admin@driveeasy.test'),
+        'password' => env('ADMIN_PASSWORD', 'Admin12345'),
+    ],
+
 ];

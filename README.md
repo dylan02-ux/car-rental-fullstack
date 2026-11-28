@@ -15,6 +15,7 @@ Laravel 12 backend for the Flutter car rental app (`../flutter_Car_Rental_projec
 | Employee (admin) | admin panel: http://localhost:8000/admin | `admin@driveeasy.test` | `Admin12345` |
 
 These are demo accounts created by the database seeder (`php artisan migrate:fresh --seed`).
+With `DEMO_LOGINS=true` (default) the admin login page comes pre-filled with the employee account, so visitors only press **Sign in**. Set it to `false` for real use.
 Visitors can also create their own customer account in the app.
 
 ## Requirements

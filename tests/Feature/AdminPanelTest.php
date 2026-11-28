@@ -31,6 +31,14 @@ class AdminPanelTest extends TestCase
         $this->admin = User::factory()->admin()->create();
     }
 
+    public function test_login_page_is_prefilled_with_the_demo_employee_only_in_demo_mode(): void
+    {
+        $this->get('/admin/login')->assertOk()->assertSee('Demo employee account filled in');
+
+        config(['app.demo_logins' => false]);
+        $this->get('/admin/login')->assertOk()->assertDontSee('Demo employee account filled in');
+    }
+
     public function test_customers_cannot_open_the_admin_panel(): void
     {
         $this->get('/admin')->assertRedirect('/admin/login');
