@@ -38,6 +38,9 @@ class DatabaseSeeder extends Seeder
         $demo->favoriteCars()->syncWithoutDetaching(
             Car::whereIn('model', ['911 Carrera', 'S-Class', 'Outback'])->pluck('id')
         );
+
+        // Extra customers and bookings so the dashboard and lists look realistic.
+        $this->call(ShowcaseSeeder::class);
     }
 
     private function demoBooking(User $user, string $brand, string $model, $start, int $days, BookingStatus $status): void

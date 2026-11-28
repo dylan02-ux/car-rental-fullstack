@@ -104,6 +104,18 @@ class Booking extends Model
         };
     }
 
+    /** Upcoming / Active / Completed / Cancelled, as the Rentals tab shows it. */
+    public function displayStatus(): string
+    {
+        return match (true) {
+            $this->status === BookingStatus::Cancelled => 'Cancelled',
+            $this->status !== BookingStatus::Confirmed => $this->status->getLabel(),
+            today()->lt($this->start_date) => 'Upcoming',
+            today()->gt($this->end_date) => 'Completed',
+            default => 'Active',
+        };
+    }
+
     public function isPaid(): bool
     {
         return $this->paid_at !== null && $this->stripe_payment_intent_id !== null;
