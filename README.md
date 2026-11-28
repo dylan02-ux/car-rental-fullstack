@@ -18,6 +18,43 @@ These are demo accounts created by the database seeder (`php artisan migrate:fre
 With `DEMO_LOGINS=true` (default) the admin login page comes pre-filled with the employee account, so visitors only press **Sign in**. Set it to `false` for real use.
 Visitors can also create their own customer account in the app.
 
+## Built with
+
+| Part | Technology |
+|---|---|
+| Language | **PHP 8.4** |
+| Framework | **Laravel 12** |
+| Admin panel | **Filament 4** (built on Laravel Livewire, Blade and Tailwind CSS) |
+| Database | **MySQL** (MariaDB via XAMPP) |
+| API login | **Laravel Sanctum** (bearer tokens for the Flutter app) |
+| Payments | Demo mode, or **Stripe Checkout** test mode (`stripe/stripe-php`) |
+| Emails | **Laravel Mail** (Markdown email templates) |
+| Tests | **PHPUnit** (41 feature tests) |
+
+## Where things are
+
+```text
+car_rental_api/
+├── app/
+│   ├── Filament/                 # the admin panel
+│   │   ├── Resources/Cars/       #   cars: list, add/edit form, details
+│   │   ├── Resources/Bookings/   #   bookings: list with tabs, details, cancel & refund
+│   │   ├── Resources/Users/      #   users and their booking history
+│   │   ├── Widgets/              #   dashboard: stats, revenue chart, latest bookings
+│   │   └── Auth/Login.php        #   admin login (pre-filled demo account)
+│   ├── Http/Controllers/Api/     # the REST API the Flutter app calls
+│   ├── Models/                   # Car, Booking, User
+│   ├── Services/BookingService.php  # booking rules: price, overlaps, payment, refunds, emails
+│   ├── Payments/                 # demo and Stripe payment gateways
+│   └── Mail/                     # confirmation and cancellation emails
+├── database/
+│   ├── migrations/               # MySQL tables
+│   └── seeders/                  # 46 cars, demo + admin accounts, demo bookings (+ car photos)
+├── resources/views/mail/         # email templates
+├── routes/api.php                # all API routes
+└── tests/Feature/                # automated tests
+```
+
 ## Requirements
 
 - PHP 8.2+ with `intl`, `pdo_mysql` (Herd's PHP 8.4 has everything)
