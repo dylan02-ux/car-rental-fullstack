@@ -1,0 +1,33 @@
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::create('cars', function (Blueprint $table) {
+            $table->id();
+            $table->string('brand', 60);
+            $table->string('model', 80);
+            $table->unsignedSmallInteger('year');
+            $table->string('color', 40);
+            $table->string('category', 20)->index();
+            $table->decimal('daily_price', 8, 2);
+            $table->unsignedTinyInteger('seats')->default(5);
+            $table->string('transmission', 20)->default('automatic');
+            $table->string('fuel_type', 20)->default('petrol');
+            $table->text('description')->nullable();
+            $table->string('image_path')->nullable();
+            $table->boolean('is_active')->default(true)->index();
+            $table->timestamps();
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::dropIfExists('cars');
+    }
+};
